@@ -31,6 +31,9 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    # The firmware's font reader, used by tests to read the PCF fonts the card gets.
+    "adafruit-blinka-displayio",
+    "adafruit-circuitpython-bitmap-font",
     "pytest>=9.1.1",
     "ruff>=0.17.1",
 ]

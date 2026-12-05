@@ -4,6 +4,7 @@ The screen only redraws after a button press, and the loop naps between
 checks, which keeps the Pico's power draw low on battery.
 """
 
+import gc
 import time
 
 from dex import hardware, state
@@ -30,34 +31,66 @@ def now_ms():
     return time.monotonic_ns() // 1000000
 
 
+class StartLog:
+    """Prints how long each start-up step took, on the serial console only."""
+
+    def __init__(self):
+        self._last = now_ms()
+
+    def step(self, label):
+        now = now_ms()
+        print("start-up:", label, now - self._last, "ms, free RAM", gc.mem_free())
+        self._last = now
+
+
 def run():
+    log = StartLog()
     display = hardware.display()
     backlight = hardware.Backlight(display)
-    ui = UI(display, Fonts(), None)
+    records = Records(DATA)
+    # Audio first: its DMA buffers need one contiguous block, which is gone
+    # once the index, fonts and screens have broken up the heap
+    # ("Unable to allocate buffers for signed conversion").
+    audio = EntryAudio(hardware.audio_out(), records)
+    log.step("screen and audio")
+    fonts = Fonts()
+    ui = UI(display, fonts, records)
     try:
         hardware.mount_sd()
+        # The splash first, with only its own font: loading everything else
+        # takes a while, and until the first refresh the screen shows noise.
+        fonts.load(DATA + "/fonts", ("title",))
+        log.step("SD card and splash font")
+        settings = Settings.load(SETTINGS_FILE)
+        ui.splash()
+        backlight.set(True, settings.backlight)
+        display.refresh()
+        log.step("splash drawn")
         dex = Dex.load(DATA + "/index.tsv")
+        log.step("index")
     except OSError:
         ui.message("NO SD CARD", "Put in the Pokedex SD card, then press RESET.")
+        backlight.set(True)
         display.refresh()
         while True:
             time.sleep(1)
 
-    records = Records(DATA)
-    ui = UI(display, Fonts(DATA + "/fonts"), records)
-    settings = Settings.load(SETTINGS_FILE)
+    fonts.load(DATA + "/fonts")
+    log.step("fonts")
     st = state.PokedexState(dex, records.entry, settings, browse=Browse(DATA + "/cat", dex))
-    backlight.set(True, st.settings.backlight)
-    audio = EntryAudio(hardware.audio_out(), records)
+    log.step("browse and state")
     audio.apply(st.settings)
     keys = hardware.buttons()
-    start_up(ui, display, audio, keys)
+    start_up(audio, keys)
+    log.step("jingle")
     sleep = ScreenSleep(now_ms())
     repeater = Repeater()
     meter = hardware.Battery()
     next_reading = 0
     ui.show(st)
+    log.step("list built")
     display.refresh()
+    log.step("list drawn")
 
     while True:
         time.sleep(NAP)
@@ -88,19 +121,21 @@ def run():
 
         if actions:
             sleep.last_input = now
-            handle(actions, st, ui, audio)
+            sound = handle(actions, st, ui, audio)
             backlight.set(True, st.settings.backlight)
             display.refresh()
+            # Only now: a full refresh takes about 340 ms on the Pico, and sound
+            # started before it runs the audio buffer dry, which crackles.
+            if sound is not None:
+                audio.play_paths(sound)
         elif sleep.due(st.settings.sleep_minutes, now):
             sleep.asleep = True
             audio.stop()
             backlight.set(False)
 
 
-def start_up(ui, display, audio, keys):
-    """The splash screen while the jingle plays; any button skips it."""
-    ui.splash()
-    display.refresh()
+def start_up(audio, keys):
+    """Keep the splash (drawn before loading) up while the jingle plays; any button skips it."""
     audio.play_paths([DATA + "/sfx/startup.wav"])
     shortest, longest = SPLASH_SECONDS
     start = time.monotonic()
@@ -115,7 +150,9 @@ def start_up(ui, display, audio, keys):
 
 
 def handle(actions, st, ui, audio):
-    """Apply the presses, then save settings, play or stop audio and redraw."""
+    """Apply the presses, save settings, stop audio if due and redraw.
+
+    Returns the files to play once the screen has been refreshed, or None."""
     before = (st.view, st.selected_id)
     settings_before = st.settings
     for action in actions:
@@ -125,14 +162,16 @@ def handle(actions, st, ui, audio):
         audio.apply(st.settings)
         saved = st.settings.save(SETTINGS_FILE)
         ui.notice = "" if saved else "Couldn't save settings: is the SD card locked?"
+    sound = None
     if st.quiz_sound:
         target = st.dex.ids[st.quiz.target]
         sfx = DATA + "/sfx/" + st.quiz_sound + ".wav"
-        audio.play_paths([sfx, ui.records.existing("cry", target, "wav")])
+        sound = [sfx, ui.records.existing("cry", target, "wav")]
         st.quiz_sound = None
     elif state.audio_due(before, st) or st.replay:
         st.replay = False
-        audio.play(st.selected_id)
+        sound = audio.entry_paths(st.selected_id)
     elif st.view != before[0] and before[0] in (state.DETAIL, state.QUIZ):
         audio.stop()  # leaving the entry or quiz ends its sound
     ui.show(st)
+    return sound

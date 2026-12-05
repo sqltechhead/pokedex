@@ -253,12 +253,15 @@ class EntryAudio:
             print("No sound device: running silently.")
 
     def play(self, pokemon_id):
+        self.play_paths(self.entry_paths(pokemon_id))
+
+    def entry_paths(self, pokemon_id):
         paths = []
         if self.cry:
             paths.append(self._records.existing("cry", pokemon_id, "wav"))
         if self.narration:
             paths.append(self._records.existing("say", pokemon_id, "wav"))
-        self.play_paths(paths)
+        return paths
 
     def play_paths(self, paths):
         self.stop()
@@ -363,12 +366,9 @@ def main() -> int:
         settings.unlink(missing_ok=True)
         app.SETTINGS_FILE = str(settings)
 
-        def start_up(ui, display, audio, keys):
-            ui.splash()
-            Shots.next_name = "splash"
-            display.refresh()
-
-        app.start_up = start_up
+        # run() draws the splash with its first refresh: save that, then skip the jingle.
+        Shots.next_name = "splash"
+        app.start_up = lambda audio, keys: None
 
     with contextlib.suppress(SystemExit):  # closing the window, or the end of the tour
         app.run()

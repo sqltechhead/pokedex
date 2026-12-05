@@ -58,6 +58,8 @@ class Records:
         path = self.file(folder, pokemon_id, extension)
         try:
             os.stat(path)
-        except OSError:
+        except OSError as error:
+            if error.errno != 2:  # not "no such file": the card itself failed
+                print("records: can't check", path, repr(error))  # serial console only
             return None
         return path

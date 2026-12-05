@@ -77,17 +77,24 @@ class Dex:
     @classmethod
     def load(cls, path):
         dex = cls()
-        with open(path, encoding="utf-8") as lines:
-            for line in lines:
-                fields = line.rstrip("\r\n").split("\t")
-                if len(fields) in (5, 6):
-                    generation = int(fields[5]) if len(fields) == 6 and fields[5] else 0
-                    dex.add(
-                        int(fields[0]),
-                        fields[1],
-                        fields[2],
-                        fields[3],
-                        fields[4] or None,
-                        generation,
-                    )
+        # Read in 4 KB blocks and split them in memory: line by line from the SD
+        # card took 15-20 s on the Pico, and reading the whole 34 KB at once left
+        # holes in the heap that later screens couldn't allocate into.
+        rest = b""
+        with open(path, "rb") as f:
+            while True:
+                block = f.read(4096)
+                if not block:
+                    break
+                lines = (rest + block).split(b"\n")
+                rest = lines.pop()
+                for line in lines:
+                    dex._add_line(line)
+        dex._add_line(rest)
         return dex
+
+    def _add_line(self, line):
+        fields = line.decode("utf-8").rstrip("\r").split("\t")
+        if len(fields) in (5, 6):
+            generation = int(fields[5]) if len(fields) == 6 and fields[5] else 0
+            self.add(int(fields[0]), fields[1], fields[2], fields[3], fields[4] or None, generation)
