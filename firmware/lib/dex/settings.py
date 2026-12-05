@@ -20,7 +20,7 @@ CHOICES = {
     "sleep_minutes": (1, 2, 5, 10, 0),
 }
 DEFAULTS = {
-    "volume": 8,
+    "volume": 10,  # full: the narration is quiet on the small speakers
     "sound": True,
     "cry": True,
     "narration": True,

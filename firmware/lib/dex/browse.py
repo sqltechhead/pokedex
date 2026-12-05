@@ -18,11 +18,9 @@ The categories are worked out on the PC (pokedex-sdcard) into ``cat/``:
 
 
 def _lines(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return [line.rstrip("\r\n") for line in f if line.strip()]
-    except OSError:
-        return []
+    # One read, split in memory: line by line from the SD card is far slower.
+    text = _read(path).decode("utf-8")
+    return [line.rstrip("\r") for line in text.split("\n") if line.strip()]
 
 
 def _read(path):

@@ -21,10 +21,10 @@ def open_settings(state: PokedexState) -> None:
 
 def test_settings_change_with_dpad_and_a(state: PokedexState):
     open_settings(state)
-    state.handle(s.LEFT)  # volume 8 -> 7
-    assert state.settings.volume == 7
+    state.handle(s.LEFT)  # volume 10 -> 9
+    assert state.settings.volume == 9
     state.handle(s.A)  # A doesn't change a slider
-    assert state.settings.volume == 7
+    assert state.settings.volume == 9
     state.handle(s.DOWN)
     state.handle(s.A)
     assert state.settings.sound is False
@@ -57,7 +57,7 @@ def test_volume_stays_in_range():
 
 def test_describe():
     settings = Settings()
-    assert settings.describe("volume") == "80%"
+    assert settings.describe("volume") == "100%"
     assert settings.describe("sound") == "On"
     assert settings.describe("units") == "Metric"
     assert settings.adjusted("sleep_minutes", -1).describe("sleep_minutes") == "1 min"

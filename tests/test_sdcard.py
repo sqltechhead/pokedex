@@ -4,9 +4,10 @@ import json
 import math
 import struct
 import wave
+from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFont
 
 from pokedex.db import PokedexDB
 from pokedex.models import BaseStats, Pokemon
@@ -84,45 +85,84 @@ def test_audio_becomes_mono_16_bit_at_the_pico_rate(tmp_path):
     assert (tmp_path / "out.wav").read_bytes()[36:40] == b"data"  # no extra chunks
 
 
-def parse_bdf(text: str) -> dict[int, dict]:
-    glyphs, current = {}, None
-    lines = iter(text.splitlines())
-    for line in lines:
-        key, _, value = line.partition(" ")
-        if key == "ENCODING":
-            current = {"code": int(value)}
-        elif key in ("BBX", "DWIDTH"):
-            current[key] = [int(v) for v in value.split()]
-        elif key == "BITMAP":
-            current["rows"] = []
-            for row in lines:
-                if row == "ENDCHAR":
-                    break
-                current["rows"].append(row)
-            glyphs[current["code"]] = current
-    return glyphs
+def peak_and_rms(path: Path) -> tuple[int, float]:
+    with wave.open(str(path)) as w:
+        samples = struct.unpack(f"<{w.getnframes()}h", w.readframes(w.getnframes()))
+    return max(abs(s) for s in samples), math.sqrt(sum(s * s for s in samples) / len(samples))
 
 
-def test_bdf_font(tmp_path):
-    spec = fonts.FontSpec("body.bdf", fonts.REGULAR, 13)
+def test_narration_filter_makes_speech_louder_without_clipping(tmp_path):
+    tone(tmp_path / "in.wav")  # 8000/32767: about -12 dBFS
+    audio.to_wav(tmp_path / "in.wav", tmp_path / "plain.wav")
+    audio.to_wav(tmp_path / "in.wav", tmp_path / "loud.wav", audio_filter=audio.NARRATION_FILTER)
+    plain_peak, plain_rms = peak_and_rms(tmp_path / "plain.wav")
+    loud_peak, loud_rms = peak_and_rms(tmp_path / "loud.wav")
+    assert loud_rms > 2 * plain_rms
+    assert loud_peak < 32767 * 0.95  # the limiter holds the peaks below full scale
+
+
+def test_narration_is_redone_when_the_filter_changes(tmp_path, data: DataPaths):
+    data.narration.mkdir()
+    tone(data.narration_file(25))  # a WAV named .ogg: ffmpeg reads it by content
+    out = tmp_path / "sd"
+    assert cli.main(["--data", str(data.root), "--out", str(out)]) == 0
+    say = out / "pokedex" / "say"
+    assert (say / "filter.txt").read_text() == audio.NARRATION_FILTER
+    first = (say / "0025.wav").stat().st_mtime_ns
+
+    assert cli.main(["--data", str(data.root), "--out", str(out)]) == 0
+    assert (say / "0025.wav").stat().st_mtime_ns == first  # up to date
+
+    (say / "filter.txt").write_text("an older filter")
+    assert cli.main(["--data", str(data.root), "--out", str(out)]) == 0
+    assert (say / "0025.wav").stat().st_mtime_ns != first
+    assert (say / "filter.txt").read_text() == audio.NARRATION_FILTER
+
+
+def read_pcf(path: Path, chars: str):
+    # The firmware's own font reader; Blinka stands in for displayio and bitmaptools.
+    from adafruit_bitmap_font.pcf import PCF
+    from displayio import Bitmap
+
+    font = PCF(path.open("rb"), Bitmap)
+    font.load_glyphs(chars)
+    return font
+
+
+def test_pcf_font(tmp_path):
+    spec = fonts.FontSpec("body.pcf", fonts.REGULAR, 13)
     chars = fonts.charset("Flabébé ♀")
-    fonts.write_bdf(spec, chars, tmp_path / "body.bdf")
-    text = (tmp_path / "body.bdf").read_text()
-    head = text.splitlines()[:11]
-    assert head[0] == "STARTFONT 2.1"
-    assert any(line.startswith("FONTBOUNDINGBOX ") for line in head)  # read from the top
-    glyphs = parse_bdf(text)
-    assert set(glyphs) == {ord(c) for c in chars}
-    assert ord("é") in glyphs and ord("♀") in glyphs
+    fonts.write_pcf(spec, chars, tmp_path / "body.pcf")
+    assert (tmp_path / "body.pcf").read_bytes()[:4] == b"\x01fcp"
+    font = read_pcf(tmp_path / "body.pcf", chars + "Ж")
 
-    letter_l = glyphs[ord("l")]
-    width, height, _, y_offset = letter_l["BBX"]
-    assert height == len(letter_l["rows"]) >= 8
-    assert y_offset == 0  # sits on the baseline
-    assert all(len(row) == (width + 7) // 8 * 2 for row in letter_l["rows"])
-    assert all(int(row, 16) for row in letter_l["rows"])  # a solid vertical stroke
-    assert glyphs[ord("p")]["BBX"][3] < 0  # descender
-    assert glyphs[ord(" ")]["DWIDTH"][0] > 0
+    truetype = ImageFont.truetype(str(spec.ttf), spec.size)
+    for char in chars:
+        expected = fonts._glyph(truetype, char)
+        glyph = font.get_glyph(ord(char))
+        assert (glyph.width, glyph.height) == (expected.width, expected.height), char
+        assert (glyph.dx, glyph.dy, glyph.shift_x) == (
+            expected.x_offset,
+            expected.y_offset,
+            expected.advance,
+        ), char
+        pixels = []
+        for row in expected.rows:
+            bits = int(row, 16)
+            padded = len(row) * 4
+            pixels += [bits >> (padded - 1 - x) & 1 for x in range(expected.width)]
+        bitmap = glyph.bitmap
+        drawn = [bitmap[x, y] for y in range(bitmap.height) for x in range(bitmap.width)]
+        assert drawn == pixels, char
+    assert font.get_glyph(ord("Ж")) is None  # not in the charset
+
+    letter_l = font.get_glyph(ord("l"))
+    assert letter_l.dy == 0 and letter_l.height >= 8  # sits on the baseline
+    assert font.get_glyph(ord("p")).dy < 0  # descender
+    assert font.get_glyph(ord(" ")).shift_x > 0
+    width, height, _, y = font.get_bounding_box()
+    assert font.ascent + font.descent == height and y == -font.descent
+    assert font.ascent == max(g.height + g.dy for g in font._glyphs.values() if g)
 
 
 def test_charset_covers_ascii_and_extras():
@@ -171,8 +211,8 @@ def test_builds_a_card(tmp_path, data: DataPaths, capsys):
     assert {p.name for p in (card / "fonts").iterdir()} == {s.filename for s in fonts.FONTS}
 
     # The fonts cover the firmware's own labels, like the ▲▼ button hints.
-    body = (card / "fonts" / "body.bdf").read_text()
-    assert f"ENCODING {ord('▲')}" in body
+    body = read_pcf(card / "fonts" / "body.pcf", "▲▼")
+    assert body.get_glyph(ord("▲")) and body.get_glyph(ord("▼"))
 
     capsys.readouterr()
     assert cli.main(["--data", str(data.root), "--out", str(out)]) == 0
