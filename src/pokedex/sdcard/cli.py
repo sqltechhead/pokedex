@@ -105,7 +105,7 @@ def write_fonts(
     texts += [path.read_text("utf-8") for path in sorted(FIRMWARE_DIR.rglob("*.py"))]
     chars = fonts.charset(*texts)
     for spec in fonts.FONTS:
-        fonts.write_bdf(spec, chars, root / "fonts" / spec.filename)
+        fonts.write_pcf(spec, chars, root / "fonts" / spec.filename)
     print(f"Fonts: {len(fonts.FONTS)} sizes, {len(chars)} characters each")
 
 
@@ -147,10 +147,14 @@ def write_media(root: Path, paths: DataPaths, pokemon: list[Pokemon], *, force: 
                 "narration",
                 _stored(paths, mon.narration_path),
                 root / "say" / f"{name}.wav",
-                _sound(ffmpeg),
+                _sound(ffmpeg, audio.NARRATION_FILTER),
             ),
         ]
-    todo = [job for job in jobs if job[1] and (force or not job[2].exists())]
+    # Narration made with a different loudness filter (or none) is redone.
+    marker = root / "say" / "filter.txt"
+    old_narration = marker.read_text() if marker.exists() else ""
+    redo = {"narration"} if old_narration != audio.NARRATION_FILTER else set()
+    todo = [job for job in jobs if job[1] and (force or job[0] in redo or not job[2].exists())]
     if not todo:
         print("Pictures and sounds: up to date.")
     failures = []
@@ -164,6 +168,8 @@ def write_media(root: Path, paths: DataPaths, pokemon: list[Pokemon], *, force: 
             continue
         if n % 100 == 0 or n == len(todo):
             print(f"[{n}/{len(todo)}] pictures and sounds")
+    if (root / "say").is_dir() and not any(f.startswith("narration ") for f in failures):
+        marker.write_text(audio.NARRATION_FILTER)
     return failures
 
 
@@ -182,5 +188,5 @@ def _silhouette(source: Path, dest: Path) -> None:
     images.silhouette(source, dest, QUIZ_BOX)
 
 
-def _sound(ffmpeg: str) -> Callable[[Path, Path], None]:
-    return lambda source, dest: audio.to_wav(source, dest, ffmpeg)
+def _sound(ffmpeg: str, audio_filter: str = "") -> Callable[[Path, Path], None]:
+    return lambda source, dest: audio.to_wav(source, dest, ffmpeg, audio_filter)

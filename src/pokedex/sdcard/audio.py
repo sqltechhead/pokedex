@@ -15,11 +15,21 @@ def ffmpeg_exe() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def to_wav(source: Path, dest: Path, ffmpeg: str | None = None) -> None:
+NARRATION_FILTER = "volume=10dB,alimiter=limit=0.9:attack=2:release=40:level=disabled"
+"""Makes the narration about as loud as the cries on the handheld's small speakers.
+
+Speech is mostly quiet with a few loud peaks (about -21 dBFS while talking,
+against -9 to -15 for cries), so it sounded faint. +10 dB with a limiter on the
+peaks brings it to about -14 dBFS without clipping; more mostly squashes it.
+Changing this rebuilds every narration file (see cli.write_media)."""
+
+
+def to_wav(source: Path, dest: Path, ffmpeg: str | None = None, audio_filter: str = "") -> None:
     """Decode any audio ffmpeg reads (OGG, MP3...) to mono 16-bit WAV at SAMPLE_RATE.
 
     ffmpeg decodes to raw samples and the wave module writes the file, so the
-    header is the plain 44-byte kind with no extra metadata chunks.
+    header is the plain 44-byte kind with no extra metadata chunks. audio_filter
+    is an ffmpeg -af chain, e.g. NARRATION_FILTER.
     """
     result = subprocess.run(
         [
@@ -28,6 +38,7 @@ def to_wav(source: Path, dest: Path, ffmpeg: str | None = None) -> None:
             "error",
             "-i",
             str(source),
+            *(["-af", audio_filter] if audio_filter else []),
             "-ac",
             "1",
             "-ar",

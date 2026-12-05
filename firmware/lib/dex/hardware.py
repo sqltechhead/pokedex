@@ -4,6 +4,8 @@ pins.py and st7796s.py sit at the top of the CIRCUITPY drive, alongside
 hw_test.py, which checks each part on its own before the app runs.
 """
 
+import time
+
 import analogio
 import busio
 import digitalio
@@ -39,11 +41,25 @@ def display():
     return screen
 
 
-def mount_sd():
-    """Mount the microSD card (writable, for settings); raises OSError if absent."""
+def mount_sd(attempts=5):
+    """Mount the microSD card (writable, for settings); raises OSError if absent.
+
+    Cards sometimes ignore the first wake-up after power-on, or after a reset
+    that interrupted a read, so it tries a few times before giving up."""
     spi = busio.SPI(pins.SD_SCK, MOSI=pins.SD_MOSI, MISO=pins.SD_MISO)
-    card = sdcardio.SDCard(spi, pins.SD_CS, baudrate=pins.SD_BAUD)
-    storage.mount(storage.VfsFat(card), SD_MOUNT)
+    for attempt in range(attempts):
+        card = None
+        try:
+            card = sdcardio.SDCard(spi, pins.SD_CS, baudrate=pins.SD_BAUD)
+            storage.mount(storage.VfsFat(card), SD_MOUNT)
+            return
+        except OSError:
+            if card is not None:
+                card.deinit()  # frees the CS pin for the next attempt
+            if attempt == attempts - 1:
+                spi.deinit()
+                raise
+            time.sleep(0.5)
 
 
 def buttons():

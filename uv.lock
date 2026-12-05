@@ -866,6 +866,8 @@ narrate = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "adafruit-blinka-displayio" },
+    { name = "adafruit-circuitpython-bitmap-font" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -892,6 +894,8 @@ provides-extras = ["narrate"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "adafruit-blinka-displayio" },
+    { name = "adafruit-circuitpython-bitmap-font" },
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "ruff", specifier = ">=0.17.1" },
 ]

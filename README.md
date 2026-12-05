@@ -104,6 +104,10 @@ It runs on Adafruit's desktop version of CircuitPython's display library, so lay
    ```sh
    uvx circup install -r firmware/requirements.txt
    ```
+   On macOS 12 or older this fails with `realpath: command not found` (uv's launcher script needs `realpath`, which Apple added in macOS 13). Call circup's entry point directly instead:
+   ```sh
+   uvx --from circup python -c "from circup import main; main()" install -r firmware/requirements.txt
+   ```
 3. **Copy the firmware:**
    ```sh
    cp firmware/code.py firmware/pins.py firmware/st7796s.py firmware/hw_test.py /Volumes/CIRCUITPY/
@@ -123,7 +127,7 @@ Your computer                                    The Pico 2
 pokedex-fetch    PokéAPI → data/pokedex.db       code.py → lib/dex/app.py
 pokedex-narrate  Piper voice → data/narration/     reads /sd/pokedex/ only:
 pokedex-sdcard   data/ → build/sd/pokedex/  ──SD──▶ index in RAM, entries,
-                 (index, JSON, BMP, WAV, BDF)       pictures and sounds
+                 (index, JSON, BMP, WAV, PCF)       pictures and sounds
                                                     streamed as needed
 ```
 
@@ -140,7 +144,7 @@ The Pico 2 has 520 KB of RAM and runs CircuitPython, so all the heavy lifting ha
 | `sil/0025.bmp` | official artwork | A one-colour silhouette for the quiz |
 | `cry/`, `say/` `0025.wav` | cries and narration | Mono 16-bit WAV, which the Pico plays without decoding |
 | `sfx/*.wav` | made from scratch | The start-up jingle and the quiz's right and wrong sounds, all original |
-| `fonts/*.bdf` | DejaVu Sans | Bitmap fonts with only the characters used (including é, ♀ and the button arrows) |
+| `fonts/*.pcf` | DejaVu Sans | Bitmap fonts with only the characters used (including é, ♀ and the button arrows) |
 
 ---
 
@@ -211,7 +215,7 @@ src/pokedex/            PC tools (CPython, managed by uv)
   paths.py              DataPaths: where everything in data/ lives
   fetcher/              pokedex-fetch: PokéAPI client, records, evolution chains
   narrator/             pokedex-narrate: entry text, Piper voice, device effect
-  sdcard/               pokedex-sdcard: index and entries, categories, BMPs, WAVs, BDF fonts, sound effects
+  sdcard/               pokedex-sdcard: index and entries, categories, BMPs, WAVs, PCF fonts, sound effects
 firmware/               copied to the Pico's CIRCUITPY drive
   code.py               runs at power-on
   pins.py               pin map, from the Pokédex Handheld Plan

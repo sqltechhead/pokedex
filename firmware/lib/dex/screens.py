@@ -34,11 +34,11 @@ HEADER_RIGHT = W - 44
 STAT_BAR_MAX = 200  # base stats above this fill the whole bar
 
 FONT_FILES = {
-    "title": "title.bdf",  # DejaVu Sans Bold 18
-    "name": "name.bdf",  # DejaVu Sans Bold 16
-    "body": "body.bdf",  # DejaVu Sans 13
-    "bold": "bold.bdf",  # DejaVu Sans Bold 12
-    "small": "small.bdf",  # DejaVu Sans 11
+    "title": "title.pcf",  # DejaVu Sans Bold 18
+    "name": "name.pcf",  # DejaVu Sans Bold 16
+    "body": "body.pcf",  # DejaVu Sans 13
+    "bold": "bold.pcf",  # DejaVu Sans Bold 12
+    "small": "small.pcf",  # DejaVu Sans 11
 }
 
 
@@ -46,16 +46,24 @@ class Fonts:
     """Bitmap fonts from the SD card; the built-in font stands in for any missing one."""
 
     def __init__(self, folder=None):
-        for attr, filename in FONT_FILES.items():
-            font = terminalio.FONT
-            if folder:
-                try:
-                    font = bitmap_font.load_font(folder + "/" + filename)
-                    font.load_glyphs(
-                        " 0123456789#abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-                    )
-                except (OSError, ValueError):
-                    font = terminalio.FONT
+        for attr in FONT_FILES:
+            setattr(self, attr, terminalio.FONT)
+        if folder:
+            self.load(folder)
+
+    def load(self, folder, names=None):
+        """Load these fonts (default: all) from the card, skipping ones already loaded.
+
+        Loading one at a time lets the splash's font come first, so the
+        splash appears straight away instead of after every font."""
+        for attr in names or FONT_FILES:
+            if getattr(self, attr) is not terminalio.FONT:
+                continue
+            try:
+                font = bitmap_font.load_font(folder + "/" + FONT_FILES[attr])
+                font.load_glyphs(" 0123456789#abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+            except (OSError, ValueError):
+                continue  # the built-in font stays
             setattr(self, attr, font)
 
 
@@ -1083,7 +1091,7 @@ class BatteryIcon:
             return
         self._shown = (width, color)
         self.level.width = width
-        for shape in (self.level, *self.outline):  # all yellow when low, so it stands out
+        for shape in [self.level] + list(self.outline):  # all yellow when low, so it stands out
             shape.pixel_shader = palette(color)
         self.group.hidden = False
 

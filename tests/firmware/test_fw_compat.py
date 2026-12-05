@@ -41,6 +41,15 @@ def test_firmware_uses_circuitpython_python(path: Path):
             problems.append(f"line {line}: match statement")
         elif isinstance(node, ast.NamedExpr):
             problems.append(f"line {line}: := (walrus)")
+        elif isinstance(node, ast.Tuple | ast.List | ast.Set) and any(
+            isinstance(e, ast.Starred) for e in node.elts
+        ):
+            # Fine in calls (f(*x)) and assignment targets, but CircuitPython
+            # rejects (a, *b): "SyntaxError: *x must be assignment target".
+            if not isinstance(node.ctx, ast.Store):
+                problems.append(f"line {line}: * unpacking inside a tuple/list/set")
+        elif isinstance(node, ast.Dict) and None in node.keys:
+            problems.append(f"line {line}: ** unpacking inside a dict")
         elif isinstance(node, ast.Import | ast.ImportFrom):
             names = (
                 [node.module] if isinstance(node, ast.ImportFrom) else [a.name for a in node.names]

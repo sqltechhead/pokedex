@@ -57,7 +57,7 @@ gotchas, and where things stand. The README covers usage.
   `abilities`, `moves`, `moves_from`, `matchups`),
   `art|spr|ev72|ev44|ev26|sil/NNNN.bmp`, `shiny/<same>/`, `cry|say/NNNN.wav`,
   `sfx/startup|correct|wrong.wav` (synthesised in `sdcard/sounds.py`),
-  `fonts/*.bdf`).
+  `fonts/*.pcf`).
 - **Fetched data:** `pokedex-fetch` also stores generation, abilities,
   level-up moves (newest *main* game via `MOVE_VERSIONS`: PokéAPI's version
   group ids are NOT release order, e.g. blue-japan is 29), shiny artwork, and
@@ -83,14 +83,34 @@ gotchas, and where things stand. The README covers usage.
 
 - **Firmware Python subset:** no `match`, dataclasses, enum, typing,
   annotations, walrus, `str.isalnum/capitalize/title`, numeric underscores,
-  `zip(strict=)`. `tests/firmware/test_fw_compat.py` enforces most of it;
+  `zip(strict=)`, `*x`/`**x` inside tuple/list/set/dict displays (calls are
+  fine). `tests/firmware/test_fw_compat.py` enforces most of it;
   ruff ignores B905 under `firmware/**`. f-strings are fine.
+- **Audio on the Pico (fixed 2026-12-05):** `EntryAudio` must keep a reference
+  to the I2SOut (`self._output`): once garbage-collected, CircuitPython deinits
+  it and the mixer goes on "playing" silently (only showed in the full app,
+  which allocates enough to trigger GC). `WaveFile` buffers must be 8-1024
+  bytes on CP 10, else ValueError, which `_start` logs to serial and skips.
+  Sound starts after `display.refresh()`; mixer `buffer_size` 16384.
+  `firmware/speech_test.py` plays narration straight to the amp.
+- **SD card:** after interrupted reads (soft resets mid-transfer) the card can
+  stop answering until power-cycled; `mount_sd` retries 5 times. Copies to
+  CIRCUITPY were lost twice when the Pico dropped off USB: verify after
+  `diskutil unmount`/`mount`, not straight after `cp`.
+- **First boot on a Pico (2026-12-04, CircuitPython 10.3.1):** `audiomixer.Mixer`
+  takes `channel_count`, not `channels`; audio is created first in `app.run`
+  because I2S DMA buffers need a contiguous block and fail once the heap is
+  fragmented. ~137 KB free after full start-up. `uvx circup` fails on macOS 12
+  (launcher needs `realpath`): see README step 5.2.
 - **Floats are single precision on the Pico**: units use integer maths.
 - **Search keys are made on the PC** (`sdcard/entries.search_key`, NFKD)
   because CircuitPython has no unicodedata.
 - **Index in RAM** stores types as a bytearray of codes (`dex.index`), list
   state works on index positions, entries are read from SD on demand.
-- **Fonts:** BDFs generated from DejaVu with Pillow (`sdcard/fonts.py`);
+- **Fonts:** PCFs generated from DejaVu with Pillow (`sdcard/fonts.py`), not
+  BDF: adafruit_bitmap_font decodes BDF pixel by pixel in Python (minutes on
+  the Pico), PCF glyphs go through `bitmaptools.readinto`. Tests read them back
+  with the real reader (Blinka in the dev group);
   charset = all data text + every char in `firmware/**/*.py`, so new UI
   symbols are covered after re-running `pokedex-sdcard`. Space glyph is 1×1.
 - **BMPs:** 8-bit palette, index 0 transparent; soft edges pre-blended onto
@@ -119,7 +139,23 @@ gotchas, and where things stand. The README covers usage.
   answer), all four entry tabs, the region filter, shiny mode and Browse
   (Legendary → colour counts among legendaries; Baby hides Top 20). The tour's menu counts depend on MENU
   order: adding a home entry shifts them.
-- **Never run on a Pico yet.** Unverified: ST7796S init/MADCTL/inversion, SPI
+- **Runs on the Pico 2 (2026-12-05)**: screen, buttons, jingle, cries and
+  narration confirmed by the user. Narration gets +10 dB and a limiter in
+  `pokedex-sdcard` (`audio.NARRATION_FILTER`; `say/filter.txt` records it and a
+  change rebuilds every narration file); default volume is 100%. User is happy
+  with the sound; clarity left to the case and battery power. A 100k GAIN-to-GND
+  resistor on the amp (15 dB) is the next step if it needs to be louder.
+  `Dex.load` reads 4 KB blocks (whole-file reads fragmented the heap and gave a
+  MemoryError opening the Pokédex; line-by-line took 15-20 s). The start-up log
+  prints free RAM per step. Fonts still take ~20 s at start-up.
+  **To do: start-up is still slow** (measured 2026-12-04): Python runs ~5-10x
+  slower than expected (100k-iteration loop 0.88 s at 150 MHz); `Dex.load`
+  parsing ~3 s with the file read taking 0.07 s; `Fonts()` 4 s in one run,
+  111 s in another. Ideas: CircuitPython 10.3.2, show the splash before
+  loading. Power: on Mac USB alone the Pico keeps losing power (reset reason
+  POWER_ON); retest on the battery/boost as the plan wires it. Sound starts
+  after `display.refresh()` (a full refresh is ~340 ms) with bigger buffers.
+  Unverified: ST7796S init/MADCTL/inversion, SPI
   speeds, RAM headroom, WAV streaming from SD, font load speed,
   CircuitPython-on-RP2350 module availability. First step: `import hw_test`.
 - Plan artifact updated 2026-11-03 (version 7): sections 1, 6, 7, 8 and 13

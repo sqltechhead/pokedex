@@ -20,13 +20,21 @@ class EntryAudio:
         self._mixer = audiomixer.Mixer(
             voice_count=1,
             sample_rate=SAMPLE_RATE,
-            channels=1,
+            channel_count=1,
             bits_per_sample=16,
             samples_signed=True,
-            buffer_size=4096,  # a larger buffer rides out slow SD card reads
+            # Big enough to ride out slow SD card reads and a full screen refresh
+            # (about 340 ms on the Pico), which otherwise drain it and crackle.
+            buffer_size=16384,
         )
+        # Keep the output: if it were garbage-collected, CircuitPython would
+        # deinit it and the mixer would go on "playing" into nothing (silence).
+        self._output = output
         output.play(self._mixer)
-        self._buffer = bytearray(2048)
+        self._buffer = bytearray(1024)
+        """WaveFile's read buffer. CircuitPython 10 allows 8-1024 bytes: anything
+        larger raises ValueError, which _start treats as an unplayable file, so
+        every sound would be silently skipped. The mixer's buffer does the smoothing."""
         self._file = None
         self._next = []
         """What plays after the current sound, e.g. the narration after the cry."""
@@ -36,12 +44,16 @@ class EntryAudio:
 
     def play(self, pokemon_id):
         """Start the cry; its narration follows once the cry has finished."""
+        self.play_paths(self.entry_paths(pokemon_id))
+
+    def entry_paths(self, pokemon_id):
+        """The cry and narration files the settings ask for (None where missing)."""
         paths = []
         if self.cry:
             paths.append(self._records.existing("cry", pokemon_id, "wav"))
         if self.narration:
             paths.append(self._records.existing("say", pokemon_id, "wav"))
-        self.play_paths(paths)
+        return paths
 
     def play_paths(self, paths):
         """Play these files one after another (missing ones, given as None, are skipped)."""
@@ -82,7 +94,8 @@ class EntryAudio:
         try:
             self._file = open(path, "rb")  # noqa: SIM115 - stays open while it streams
             self._mixer.voice[0].play(audiocore.WaveFile(self._file, self._buffer))
-        except (OSError, ValueError):  # missing or not a WAV file this mixer can play
+        except (OSError, ValueError) as error:  # missing or not a WAV file this mixer can play
+            print("audio: can't play", path, repr(error))  # serial console only
             self._close()
 
     def _close(self):
